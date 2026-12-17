@@ -105,6 +105,12 @@ const initialPedidoForm: PedidoMesaFormState = {
 
 const OPEN_ORDER_STATES = ['BORRADOR', 'EN_PREPARACION', 'COCINA', 'LISTO']
 const CLOSED_ORDER_STATES = ['FACTURADO', 'CANCELADO', 'CANCELADA', 'ANULADO', 'PAGADO', 'CERRADO']
+const currencyFormatter = new Intl.NumberFormat('es-CR', {
+  style: 'currency',
+  currency: 'CRC',
+  minimumFractionDigits: 0,
+  maximumFractionDigits: 0,
+})
 
 function normalizePedidoEstado(value: unknown): string {
   return String(value ?? '').trim().toUpperCase()
@@ -566,12 +572,7 @@ function formatCapacity(value: number): string {
 
 function formatCurrency(value: number | null | undefined): string {
   const safeValue = Number.isFinite(Number(value)) ? Number(value) : 0
-  return new Intl.NumberFormat('es-CR', {
-    style: 'currency',
-    currency: 'CRC',
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 0,
-  }).format(safeValue)
+  return currencyFormatter.format(safeValue)
 }
 
 function getDrawerActionButtonSx(variant: 'gold' | 'neutral' | 'danger' = 'gold') {
@@ -735,19 +736,19 @@ export default function MesasPage() {
     void loadMesas()
   }, [])
 
-  async function loadMesas() {
+  async function loadMesas(includeProducts = true) {
     setLoading(true)
     setError(null)
 
     try {
       const [mesasResponse, productsResponse, pedidosResponse, reservasMesasResponse] = await Promise.all([
         mesasService.getAll(),
-        menuService.getProducts(),
+        includeProducts ? menuService.getProducts() : Promise.resolve(null),
         pedidosService.getAll({ tipo: 'MESA' }),
         reservacionesService.getMesasEstado({ includeInactive: true }).catch(() => null),
       ])
       setMesas(unwrapMesasPayload(mesasResponse.data))
-      setProducts(unwrapProductsPayload(productsResponse.data))
+      if (productsResponse) setProducts(unwrapProductsPayload(productsResponse.data))
       const pedidos = unwrapPedidosPayload(pedidosResponse.data)
       const openByMesa = pedidos
         .filter((pedido) => {
@@ -1190,7 +1191,7 @@ export default function MesasPage() {
         }
 
         toast.success('Pedido actualizado para esta mesa.')
-        await Promise.all([loadMesaPedido(Number(validation.data.mesaId)), loadMesas()])
+        await Promise.all([loadMesaPedido(Number(validation.data.mesaId)), loadMesas(false)])
       } else {
         const mesaId = Number(validation.data.mesaId)
         const pedidoAbierto = openPedidosByMesa[mesaId]
@@ -1202,7 +1203,7 @@ export default function MesasPage() {
 
         await pedidosService.create(payload)
         toast.success(`Pedido creado para Mesa #${selectedMesa?.numero ?? validation.data.mesaId}.`)
-        await Promise.all([loadMesaPedido(Number(validation.data.mesaId)), loadMesas()])
+        await Promise.all([loadMesaPedido(Number(validation.data.mesaId)), loadMesas(false)])
       }
 
       setPedidoForm((current) => ({
@@ -1310,7 +1311,7 @@ export default function MesasPage() {
           const response = await pedidosService.sendToKitchen(pedidoId, { metodoImpresion: 'NAVEGADOR' })
           const enviados = response.data.detallesEnviados.length
           toast.success(enviados === 1 ? 'Producto enviado a cocina.' : `${enviados} productos enviados a cocina.`)
-          void Promise.all([loadMesaPedido(Number(selectedMesa?.id ?? selectedPedido.mesaId ?? 0)), loadMesas()])
+          void Promise.all([loadMesaPedido(Number(selectedMesa?.id ?? selectedPedido.mesaId ?? 0)), loadMesas(false)])
             .catch(() => toast.error('La comanda se registró, pero no se pudo actualizar la mesa.'))
           if (response.data.metodoImpresion !== 'NAVEGADOR') {
             const message = 'La comanda se envió a la cola. Actualiza el backend para usar el selector del navegador y evitar impresiones duplicadas.'
@@ -1403,7 +1404,7 @@ export default function MesasPage() {
       if (targetMesa) {
         setSelectedMesa(targetMesa)
       }
-      await Promise.all([loadMesaPedido(targetMesaId), loadMesas()])
+      await Promise.all([loadMesaPedido(targetMesaId), loadMesas(false)])
     } catch (requestError) {
       const backendMessage =
         axios.isAxiosError(requestError) && requestError.response
@@ -2341,7 +2342,7 @@ export default function MesasPage() {
         </Box>
       </Drawer>
 
-      <FacturacionModal
+      {invoicePreviewOpen ? <FacturacionModal
         open={invoicePreviewOpen}
         pedidoId={resolvePedidoId()}
         pedidoFallback={invoicePreviewPedido}
@@ -2354,15 +2355,15 @@ export default function MesasPage() {
         onFacturado={async () => {
           const mesaId = Number(selectedMesa?.id ?? invoicePreviewPedido?.mesaId ?? 0)
           if (mesaId > 0) {
-            await Promise.all([loadMesaPedido(mesaId), loadMesas()])
+            await Promise.all([loadMesaPedido(mesaId), loadMesas(false)])
           } else {
-            await loadMesas()
+            await loadMesas(false)
           }
 
           setInvoicePreviewPedido(null)
           setInvoicePreviewDetails([])
         }}
-      />
+      /> : null}
 
       <Dialog open={dialogOpen} onClose={closeDialog} fullWidth maxWidth="sm">
         <DialogTitle sx={{ backgroundColor: '#160f0c', color: COLOR_GOLD, fontWeight: 800 }}>

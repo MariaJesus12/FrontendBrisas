@@ -22,6 +22,7 @@ import {
   TableBody,
   TableCell,
   TableHead,
+  TablePagination,
   TableRow,
   TextField,
   Tooltip,
@@ -81,6 +82,17 @@ const FALLBACK_PAYMENT_METHODS: MetodoPago[] = [
 
 const ORDER_STATES: EstadoPedido[] = ['BORRADOR', 'EN_PREPARACION', 'LISTO', 'FACTURADO', 'CANCELADO']
 const ORDER_TYPES: TipoPedido[] = ['MESA', 'LLEVAR']
+const ORDERS_PER_PAGE = 25
+const currencyFormatter = new Intl.NumberFormat('es-CR', {
+  style: 'currency',
+  currency: 'CRC',
+  minimumFractionDigits: 0,
+  maximumFractionDigits: 0,
+})
+const dateTimeFormatter = new Intl.DateTimeFormat('es-CR', {
+  dateStyle: 'medium',
+  timeStyle: 'short',
+})
 
 function getCostaRicaDate(): string {
   return new Intl.DateTimeFormat('en-CA', {
@@ -389,12 +401,7 @@ function unwrapPagosPayload(payload: unknown): PagoPedido[] {
 
 function formatCurrency(value: number | null | undefined): string {
   const safeValue = Number.isFinite(Number(value)) ? Number(value) : 0
-  return new Intl.NumberFormat('es-CR', {
-    style: 'currency',
-    currency: 'CRC',
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 0,
-  }).format(safeValue)
+  return currencyFormatter.format(safeValue)
 }
 
 
@@ -488,10 +495,7 @@ function formatDateTime(value?: string): string {
     return value
   }
 
-  return parsed.toLocaleString('es-CR', {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  })
+  return dateTimeFormatter.format(parsed)
 }
 
 
@@ -950,6 +954,8 @@ export default function PedidosPage({ fixedType }: PedidosPageProps = {}) {
     : 'Gestiona pedidos por mesa o para llevar, controla detalles, pagos y estado operativo en un solo lugar.'
   const [pedidos, setPedidos] = useState<Pedido[]>([])
   const [takeoutDrafts, setTakeoutDrafts] = useState<Pedido[]>([])
+  const [ordersPage, setOrdersPage] = useState(0)
+  const [draftsPage, setDraftsPage] = useState(0)
   const [mesas, setMesas] = useState<Mesa[]>([])
   const [products, setProducts] = useState<Product[]>([])
   const [clientes, setClientes] = useState<Cliente[]>([])
@@ -1140,6 +1146,7 @@ export default function PedidosPage({ fixedType }: PedidosPageProps = {}) {
   async function loadPedidos(filters?: PedidoFilterState) {
     setLoading(true)
     setError(null)
+    if (filters) setOrdersPage(0)
 
     try {
       const activeFilters = filters ?? filterForm
@@ -2606,7 +2613,12 @@ export default function PedidosPage({ fixedType }: PedidosPageProps = {}) {
             { title: 'Todos los pedidos para llevar', pedidos: sortedPedidos, drafts: false },
           ]
         : [{ title: 'Pedidos', pedidos: sortedPedidos, drafts: false }]
-      ).map((section) => (
+      ).map((section) => {
+      const currentPage = Math.min(
+        section.drafts ? draftsPage : ordersPage,
+        Math.max(0, Math.ceil(section.pedidos.length / ORDERS_PER_PAGE) - 1),
+      )
+      return (
       <Paper
         key={section.title}
         sx={{
@@ -2644,6 +2656,7 @@ export default function PedidosPage({ fixedType }: PedidosPageProps = {}) {
             </Typography>
           </Box>
         ) : (
+          <>
           <TableContainer sx={{ overflowX: 'auto' }}>
             <Table sx={{ minWidth: 1120 }}>
             <TableHead>
@@ -2675,7 +2688,7 @@ export default function PedidosPage({ fixedType }: PedidosPageProps = {}) {
               </TableRow>
             </TableHead>
             <TableBody>
-              {section.pedidos.map((pedido) => {
+              {section.pedidos.slice(currentPage * ORDERS_PER_PAGE, (currentPage + 1) * ORDERS_PER_PAGE).map((pedido) => {
                 const total = pedido.total ?? 0
                 const saldo = pedido.saldoPendiente ?? Math.max(total - (pedido.totalPagado ?? 0), 0)
                 const mesaId = resolvePedidoMesaId(pedido)
@@ -2779,9 +2792,21 @@ export default function PedidosPage({ fixedType }: PedidosPageProps = {}) {
             </TableBody>
             </Table>
           </TableContainer>
+          <TablePagination
+            component="div"
+            count={section.pedidos.length}
+            page={currentPage}
+            rowsPerPage={ORDERS_PER_PAGE}
+            rowsPerPageOptions={[ORDERS_PER_PAGE]}
+            onPageChange={(_event, page) => section.drafts ? setDraftsPage(page) : setOrdersPage(page)}
+            labelDisplayedRows={({ from, to, count }) => `${from}-${to} de ${count}`}
+            getItemAriaLabel={(type) => type === 'next' ? 'Página siguiente' : 'Página anterior'}
+            sx={{ color: COLOR_TEXT }}
+          />
+          </>
         )}
       </Paper>
-      ))}
+      )})}
 
       <Dialog open={pedidoDialogMode !== null} onClose={closePedidoDialog} fullWidth maxWidth="lg">
         <DialogTitle sx={{ backgroundColor: '#160f0c', color: COLOR_GOLD, fontWeight: 800 }}>
@@ -3395,7 +3420,7 @@ export default function PedidosPage({ fixedType }: PedidosPageProps = {}) {
         </DialogActions>
       </Dialog>
 
-        <FacturacionModal
+        {invoicePreviewOpen ? <FacturacionModal
           open={invoicePreviewOpen}
           pedidoId={resolveSelectedPedidoId()}
           pedidoFallback={invoicePreviewPedido}
@@ -3419,7 +3444,7 @@ export default function PedidosPage({ fixedType }: PedidosPageProps = {}) {
             setInvoicePreviewPedido(null)
             setInvoicePreviewDetails([])
           }}
-        />
+        /> : null}
 
       <Dialog open={detailDialogOpen} onClose={() => setDetailDialogOpen(false)} fullWidth maxWidth="sm">
         <DialogTitle sx={{ backgroundColor: '#160f0c', color: COLOR_GOLD, fontWeight: 800 }}>
